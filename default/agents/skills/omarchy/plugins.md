@@ -13,7 +13,8 @@ $OMARCHY_PATH/config/omarchy/shell.json  # Canonical defaults
 ```
 
 The shell hot-reloads `shell.json` on save — no restart needed for layout
-changes. `idle.screensaver` and `idle.lock` are seconds since user idle began.
+changes. `idle.screensaver`, `idle.lock` and `idle.blank` are seconds since user
+idle began.
 
 **Commands:** `omarchy restart shell`, `omarchy refresh shell`
 
@@ -47,6 +48,11 @@ automatically. If a change somehow fails to apply, force a reload with
 
 ## Idle and Lock
 
-Set `idle.screensaver` and `idle.lock` in `~/.config/omarchy/shell.json`,
-in seconds since user idle began. Example: "lock after ten minutes" means
-setting `idle.lock` to `600`.
+Set `idle.screensaver`, `idle.lock` and `idle.blank` in
+`~/.config/omarchy/shell.json`, in seconds since user idle began. Example:
+"lock after ten minutes" means setting `idle.lock` to `600`.
+
+`idle.blank` powers the displays down and is disabled unless set. Reach for it
+when `idle.lock` is off: blanking otherwise only happens as a consequence of
+locking, so `{"lock": false, "blank": 600}` is how a desktop that never locks
+still puts its monitors to sleep.

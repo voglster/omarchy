@@ -19,12 +19,17 @@ Item {
   readonly property var idleConfig: shell && shell.shellConfig && shell.shellConfig.idle ? shell.shellConfig.idle : ({})
   readonly property int screensaverTimeoutSeconds: secondsFromConfig(idleConfig.screensaver, defaultScreensaverSeconds)
   readonly property int lockTimeoutSeconds: secondsFromConfig(idleConfig.lock, defaultLockSeconds)
+  // Blanking is opt-in: the lock plugin already blanks a few seconds after it
+  // locks, so an unset timing here must not add a second, earlier blank.
+  readonly property int blankTimeoutSeconds: secondsFromConfig(idleConfig.blank, IdleModel.DISABLED_SECONDS)
   readonly property bool screensaverConfigured: !IdleModel.isDisabled(screensaverTimeoutSeconds)
   readonly property bool lockConfigured: !IdleModel.isDisabled(lockTimeoutSeconds)
-  readonly property bool anyIdleActionConfigured: screensaverConfigured || lockConfigured
-  readonly property int firstIdleTimeoutSeconds: IdleModel.firstIdleTimeout(screensaverTimeoutSeconds, lockTimeoutSeconds)
+  readonly property bool blankConfigured: !IdleModel.isDisabled(blankTimeoutSeconds)
+  readonly property bool anyIdleActionConfigured: screensaverConfigured || lockConfigured || blankConfigured
+  readonly property int firstIdleTimeoutSeconds: IdleModel.firstIdleTimeout([screensaverTimeoutSeconds, lockTimeoutSeconds, blankTimeoutSeconds])
   readonly property int screensaverDelaySeconds: screensaverConfigured ? Math.max(0, screensaverTimeoutSeconds - firstIdleTimeoutSeconds) : 0
   readonly property int lockDelaySeconds: lockConfigured ? Math.max(0, lockTimeoutSeconds - firstIdleTimeoutSeconds) : 0
+  readonly property int blankDelaySeconds: blankConfigured ? Math.max(0, blankTimeoutSeconds - firstIdleTimeoutSeconds) : 0
   readonly property bool idleEnabled: stayAwakeStateLoaded && !stayAwake
   readonly property string screensaverClass: "org.omarchy.screensaver"
 
@@ -34,6 +39,7 @@ Item {
   property bool pendingStayAwakePersist: false
   property bool idledThisCycle: false
   property bool screensaverStartedThisCycle: false
+  property bool blankedThisCycle: false
   property string lastEvent: "starting"
   property string lastEventAt: ""
   property var screensaverWindows: ({})
@@ -75,13 +81,27 @@ Item {
     runProcess(screensaverProcess, "screensaver", "[[ $(omarchy-shell lock isLocked 2>/dev/null) == \"true\" ]] || omarchy-launch-screensaver")
   }
 
+  function blankDisplays(reason) {
+    logEvent("blank-displays", reason || "requested")
+    root.blankedThisCycle = true
+    runProcess(blankProcess, "blank", "omarchy-brightness-keyboard off; omarchy-brightness-display off")
+  }
+
+  function wakeDisplays(reason) {
+    logEvent("wake-displays", reason || "requested")
+    root.blankedThisCycle = false
+    runProcess(wakeProcess, "wake", "omarchy-system-wake")
+  }
+
   function lockSystem(reason) {
     logEvent("lock-system", reason || "requested")
     screensaverTimer.stop()
     lockTimer.stop()
+    blankTimer.stop()
     screensaverLaunchGraceTimer.stop()
     root.idledThisCycle = false
     root.screensaverStartedThisCycle = false
+    root.blankedThisCycle = false
     resetScreensaverWindows()
     runProcess(lockProcess, "lock", "omarchy-system-lock")
   }
@@ -92,14 +112,20 @@ Item {
       return
     }
 
-    logEvent("idle-cycle-start", "screensaver=" + describeTimeout(root.screensaverTimeoutSeconds) + " lock=" + describeTimeout(root.lockTimeoutSeconds))
+    logEvent("idle-cycle-start", "screensaver=" + describeTimeout(root.screensaverTimeoutSeconds) + " lock=" + describeTimeout(root.lockTimeoutSeconds) + " blank=" + describeTimeout(root.blankTimeoutSeconds))
     root.idledThisCycle = true
     root.screensaverStartedThisCycle = false
+    root.blankedThisCycle = false
     resetScreensaverWindows()
 
     if (root.screensaverConfigured) {
       if (root.screensaverDelaySeconds === 0) launchScreensaver()
       else screensaverTimer.restart()
+    }
+
+    if (root.blankConfigured) {
+      if (root.blankDelaySeconds === 0) blankDisplays("blank-timeout-immediate")
+      else blankTimer.restart()
     }
 
     if (root.lockConfigured) {
@@ -112,12 +138,14 @@ Item {
     logEvent("idle-cycle-cancel", reason || "requested")
     screensaverTimer.stop()
     lockTimer.stop()
+    blankTimer.stop()
     screensaverLaunchGraceTimer.stop()
 
-    if (root.idledThisCycle) runProcess(wakeProcess, "wake", "omarchy-system-wake")
+    if (root.idledThisCycle) wakeDisplays(reason || "idle-cycle-cancel")
 
     root.idledThisCycle = false
     root.screensaverStartedThisCycle = false
+    root.blankedThisCycle = false
     resetScreensaverWindows()
   }
 
@@ -174,6 +202,15 @@ Item {
     // the normal lock deadline.
     if (root.screensaverStartedThisCycle && (root.screensaverWindowCount > 0 || screensaverLaunchGraceTimer.running)) {
       logEvent("idle-monitor-active", "screensaver cycle remains armed")
+
+      // The screensaver only exits on a keypress, so a blanked display would
+      // stay dark through mouse activity the compositor did report. Give the
+      // displays back and start the blank run-up over.
+      if (root.blankedThisCycle) {
+        wakeDisplays("activity-behind-screensaver")
+        if (root.blankConfigured && root.blankDelaySeconds > 0) blankTimer.restart()
+      }
+
       return
     }
 
@@ -197,21 +234,27 @@ Item {
       idle: idleMonitor.isIdle,
       inIdleCycle: root.idledThisCycle,
       screensaverStarted: root.screensaverStartedThisCycle,
+      blanked: root.blankedThisCycle,
       screensaver: root.screensaverTimeoutSeconds,
       screensaverConfigured: root.screensaverConfigured,
       lock: root.lockTimeoutSeconds,
       lockConfigured: root.lockConfigured,
+      blank: root.blankTimeoutSeconds,
+      blankConfigured: root.blankConfigured,
       screensaverDelay: root.screensaverDelaySeconds,
       lockDelay: root.lockDelaySeconds,
+      blankDelay: root.blankDelaySeconds,
       screensaverWindows: root.screensaverWindowCount,
       timers: {
         screensaver: screensaverTimer.running,
         lock: lockTimer.running,
+        blank: blankTimer.running,
         screensaverLaunchGrace: screensaverLaunchGraceTimer.running
       },
       processes: {
         screensaver: screensaverProcess.running,
         lock: lockProcess.running,
+        blank: blankProcess.running,
         wake: wakeProcess.running
       },
       lastEvent: root.lastEvent,
@@ -283,6 +326,13 @@ Item {
   }
 
   Timer {
+    id: blankTimer
+    interval: root.blankDelaySeconds * 1000
+    repeat: false
+    onTriggered: if (root.idleEnabled && root.idledThisCycle && root.blankConfigured) root.blankDisplays("blank-timeout")
+  }
+
+  Timer {
     id: screensaverLaunchGraceTimer
     interval: 3000
     repeat: false
@@ -305,6 +355,10 @@ Item {
   Process {
     id: lockProcess
     onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "lock exitCode=" + exitCode + " status=" + exitStatus) }
+  }
+  Process {
+    id: blankProcess
+    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "blank exitCode=" + exitCode + " status=" + exitStatus) }
   }
   Process {
     id: wakeProcess

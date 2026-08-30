@@ -29,10 +29,16 @@ function secondsFromConfig(value, fallback) {
 
 // The idle monitor arms once, at whichever timeout comes first; a disabled
 // timing does not get a say in when that is.
-function firstIdleTimeout(screensaverSeconds, lockSeconds) {
-  if (isDisabled(screensaverSeconds)) return isDisabled(lockSeconds) ? 0 : lockSeconds
-  if (isDisabled(lockSeconds)) return screensaverSeconds
-  return Math.min(screensaverSeconds, lockSeconds)
+function firstIdleTimeout(timings) {
+  var list = timings || []
+  var first = DISABLED_SECONDS
+
+  for (var i = 0; i < list.length; i++) {
+    if (isDisabled(list[i])) continue
+    if (isDisabled(first) || list[i] < first) first = list[i]
+  }
+
+  return isDisabled(first) ? 0 : first
 }
 
 function eventParts(event, count) {

@@ -29,13 +29,28 @@ assertEqual(
 assert(idle.isDisabled(idle.DISABLED_SECONDS), 'idle recognises the disabled sentinel')
 assert(!idle.isDisabled(0), 'idle does not treat zero as disabled')
 
-assertEqual(idle.firstIdleTimeout(150, 300), 150, 'idle arms at the earliest timing')
-assertEqual(idle.firstIdleTimeout(150, idle.DISABLED_SECONDS), 150, 'idle ignores a disabled lock')
-assertEqual(idle.firstIdleTimeout(idle.DISABLED_SECONDS, 300), 300, 'idle ignores a disabled screensaver')
+assertEqual(idle.secondsFromConfig(undefined, idle.DISABLED_SECONDS), idle.DISABLED_SECONDS, 'idle leaves an opt-in timing disabled when unset')
+
+assertEqual(idle.firstIdleTimeout([150, 300]), 150, 'idle arms at the earliest timing')
+assertEqual(idle.firstIdleTimeout([150, idle.DISABLED_SECONDS]), 150, 'idle ignores a disabled lock')
+assertEqual(idle.firstIdleTimeout([idle.DISABLED_SECONDS, 300]), 300, 'idle ignores a disabled screensaver')
 assertEqual(
-  idle.firstIdleTimeout(idle.DISABLED_SECONDS, idle.DISABLED_SECONDS),
+  idle.firstIdleTimeout([idle.DISABLED_SECONDS, idle.DISABLED_SECONDS]),
   0,
   'idle has nothing to arm when both timings are disabled'
+)
+assertEqual(idle.firstIdleTimeout([]), 0, 'idle has nothing to arm without timings')
+assertEqual(idle.firstIdleTimeout(), 0, 'idle tolerates a missing timing list')
+assertEqual(idle.firstIdleTimeout([0, 300]), 0, 'idle arms immediately on a zero timing')
+assertEqual(
+  idle.firstIdleTimeout([150, idle.DISABLED_SECONDS, 60]),
+  60,
+  'idle arms at the earliest of three timings'
+)
+assertEqual(
+  idle.firstIdleTimeout([idle.DISABLED_SECONDS, idle.DISABLED_SECONDS, 600]),
+  600,
+  'idle arms at a blank-only timing when the screensaver and lock are off'
 )
 
 assertDeepEqual(idle.eventParts({ data: 'a,b,c' }, 2), ['a', 'b', 'c'], 'idle parses raw event data')

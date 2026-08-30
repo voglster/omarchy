@@ -91,6 +91,24 @@ Either timing can be turned off on its own by setting it to `false` (`null` and 
 
 Leave a key out entirely and it goes back to its default. Setting one to `0` is not "off" — it fires the instant you go idle.
 
+### Blanking the screens without locking
+
+Turning the screens off is normally something the lock screen does a few seconds after it takes over, so `"lock": false` also means your monitors stay lit all night. `idle.blank` is the timing that separates the two — seconds of idle after which the displays power down, on their own, whether or not anything locks:
+
+```json
+{
+  "idle": {
+    "screensaver": 150,
+    "lock": false,
+    "blank": 600
+  }
+}
+```
+
+That's the combination worth knowing: no lock screen, but the monitors sleep after ten minutes instead of burning the same image in until morning. Moving the mouse or hitting a key brings them back.
+
+Unlike the other two, `idle.blank` is **off unless you set it**. Leaving it out changes nothing — a machine that still locks already blanks when it locks. It accepts `false`, `null` and `"off"` like the others if you want to write the default down explicitly.
+
 If you dismiss the screensaver before the lock deadline, that counts as activity and the pending lock is cancelled. You don't get locked out for glancing at your machine.
 
 To stop locking on idle entirely, `Super + Ctrl + I` — or `omarchy toggle idle` — flips stay awake on, and the coffee cup indicator appears in the bar. That's the one to hit before a long presentation or a build you want to watch. Hit it again to go back to normal. `omarchy toggle idle status` prints the current state as JSON if you need it from a script.
