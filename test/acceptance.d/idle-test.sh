@@ -18,10 +18,10 @@ restore_config() {
 trap restore_config EXIT
 
 set_idle() {
-  local screensaver="$1" lock="$2"
+  local screensaver="$1" lock="$2" blank="${3-null}"
 
-  jq --argjson screensaver "$screensaver" --argjson lock "$lock" \
-    '.idle = {screensaver: $screensaver, lock: $lock}' "$backup" >"$config.tmp"
+  jq --argjson screensaver "$screensaver" --argjson lock "$lock" --argjson blank "$blank" \
+    '.idle = {screensaver: $screensaver, lock: $lock, blank: $blank}' "$backup" >"$config.tmp"
   mv "$config.tmp" "$config"
   omarchy-shell shell reloadConfig >/dev/null
 }
@@ -59,12 +59,39 @@ done
 set_idle 150 999999999
 wait_until "an oversized lock clamps to the timer ceiling" 15 idle_field_is '.lock' 2147483
 
-# An omitted timing still falls back to its default rather than disabling.
+# An omitted timing still falls back to its default rather than disabling --
+# except blanking, which is opt-in because locking already blanks on its own.
 jq 'del(.idle)' "$backup" >"$config.tmp" && mv "$config.tmp" "$config"
 omarchy-shell shell reloadConfig >/dev/null
 wait_until "an omitted lock keeps the default timing" 15 idle_field_is '.lock' 300
 idle_field_is '.lockConfigured' true || fail "an omitted lock stays configured" "$(idle_status)"
 pass "an omitted lock stays configured"
+
+idle_field_is '.blankConfigured' false || fail "an omitted blank stays disabled" "$(idle_status)"
+[[ $(idle_field '.blank') == "-1" ]] || fail "an omitted blank reports the disabled sentinel" "$(idle_status)"
+pass "an omitted blank stays disabled"
+
+# The state this PR exists for: a desktop that never locks still has a way to
+# power its monitors down. Blanking must be the timing the monitor arms at when
+# it is the earliest enabled one.
+set_idle 150 false 60
+wait_until "an enabled blank is reported as configured" 15 idle_field_is '.blankConfigured' true
+[[ $(idle_field '.blank') == "60" ]] || fail "an enabled blank keeps its timing" "$(idle_status)"
+[[ $(idle_field '.blankDelay') == "0" ]] ||
+  fail "the earliest timing arms the idle monitor and blanks with no extra delay" "$(idle_status)"
+[[ $(idle_field '.screensaverDelay') == "90" ]] ||
+  fail "a later screensaver keeps its offset from the blank timing" "$(idle_status)"
+pass "blanking works with the lock disabled"
+
+# Blanking is disablable in every spelling the other timings accept.
+for spelling in false null '"off"'; do
+  set_idle 150 300 "$spelling"
+  wait_until "a blank disabled with $spelling is reported as unconfigured" 15 idle_field_is '.blankConfigured' false
+done
+
+# An oversized blank clamps like the rest.
+set_idle 150 300 999999999
+wait_until "an oversized blank clamps to the timer ceiling" 15 idle_field_is '.blank' 2147483
 
 # Everything below needs the compositor to actually report idle. Some
 # environments (headless VMs among them) never do, and a timing assertion there
@@ -120,5 +147,26 @@ pass "a configured lock keeps its offset from the screensaver"
 
 hyprctl dispatch closewindow "class:^(org\.omarchy\.screensaver)$" >/dev/null
 wait_until "the pending lock is cancelled with the screensaver" 30 idle_field_is '.timers.lock' false
+
+# Blanking with the lock disabled: the blank timer must arm and fire on its own,
+# with nothing locking. Asserted on the reported blank state rather than by
+# reading the panel back, since a blanked display cannot be screenshotted.
+set_idle 2 false 12
+
+wait_until "a configured blank arms its timer once idle" 60 idle_field_is '.timers.blank' true
+[[ $(idle_field '.blankDelay') == "10" ]] ||
+  fail "a configured blank keeps its offset from the screensaver" "$(idle_status)"
+pass "a configured blank keeps its offset from the screensaver"
+
+wait_until "the blank fires with the lock disabled" 45 idle_field_is '.blanked' true
+[[ $(omarchy-shell lock isLocked) == "false" ]] ||
+  fail "blanking on idle never locks the session" "$(idle_status)"
+pass "blanking on idle never locks the session"
+
+# Ending the cycle restores the displays -- omarchy-system-wake is the only
+# path back, so a cancel that skipped it would strand the user in the dark.
+hyprctl dispatch closewindow "class:^(org\.omarchy\.screensaver)$" >/dev/null
+wait_until "dismissing the screensaver unblanks the displays" 30 idle_field_is '.blanked' false
+wait_until "dismissing the screensaver ends the blank cycle" 30 idle_field_is '.timers.blank' false
 
 screenshot "success-idle-timings-disabled"
